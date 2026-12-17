@@ -97,6 +97,21 @@ jobs:
           npm install
           npx cap add android
           npx cap sync android
+          python3 - <<'PYMANIFEST'
+          import xml.etree.ElementTree as ET
+          path = "android/app/src/main/AndroidManifest.xml"
+          tree = ET.parse(path)
+          root = tree.getroot()
+          ns = "http://schemas.android.com/apk/res/android"
+          ET.register_namespace("android", ns)
+          wanted = {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"}
+          existing = {node.attrib.get("{" + ns + "}name") for node in root.findall("uses-permission")}
+          for permission in sorted(wanted - existing):
+              node = ET.Element("uses-permission")
+              node.set("{" + ns + "}name", permission)
+              root.insert(0, node)
+          tree.write(path, encoding="utf-8", xml_declaration=True)
+          PYMANIFEST
 
       - name: Install Android download support
         working-directory: app

@@ -11,13 +11,11 @@ import android.os.Build;
 import android.net.NetworkRequest;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Base64;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.URLUtil;
 import android.webkit.WebView;
 import android.webkit.JavascriptInterface;
-import android.widget.Toast;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -28,21 +26,19 @@ public class MainActivity extends BridgeActivity {
     private boolean offlinePageShown = false;
     private boolean networkCallbackRegistered = false;
 
-    // Blob/data downloads are handled in JavaScript because Android's DownloadListener
-    // is not consistently called for object URLs created by web applications.
+    // Stream Blob/Data URL files in small chunks instead of one huge Base64 bridge call.
     private static final String DOWNLOAD_HOOK =
-        "(function(){if(window.__chatgptBrownDownloadHook)return;window.__chatgptBrownDownloadHook=true;"
-      + "function saveBlob(blob,name){try{var r=new FileReader();r.onloadend=function(){"
-      + "var u=String(r.result||'');var i=u.indexOf(',');if(i<0){AndroidSaver.fail();return;}"
-      + "AndroidSaver.save(u.substring(i+1),name||'chatgpt-download',blob.type||'application/octet-stream');};"
-      + "r.onerror=function(){AndroidSaver.fail();};r.readAsDataURL(blob);}catch(e){AndroidSaver.fail();}}"
-      + "document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[download]'):null;"
-      + "if(!a)return;var href=a.href||'';if(href.indexOf('blob:')===0){e.preventDefault();e.stopImmediatePropagation();"
-      + "var name=a.getAttribute('download')||'chatgpt-download';fetch(href).then(function(x){if(!x.ok)throw Error('download');return x.blob();})"
-      + ".then(function(b){saveBlob(b,name);}).catch(function(){AndroidSaver.fail();});}"
-      + "else if(href.indexOf('data:')===0){e.preventDefault();e.stopImmediatePropagation();"
-      + "var name=a.getAttribute('download')||'chatgpt-download';fetch(href).then(function(x){return x.blob();})"
-      + ".then(function(b){saveBlob(b,name);}).catch(function(){AndroidSaver.fail();});}},true);})();";
+        "(function(){if(window.__chatgptNativeDownloadHook)return;window.__chatgptNativeDownloadHook=true;"
+      + "function fail(id){try{if(id)AndroidSaver.failChunked(id);else AndroidSaver.fail();}catch(e){}}"
+      + "function streamBlob(blob,name){var id='';try{id=AndroidSaver.beginChunked(name||'chatgpt-file',blob.type||'application/octet-stream');"
+      + "if(!id)throw Error('storage');var pos=0,step=48*1024;function next(){if(pos>=blob.size){AndroidSaver.finishChunked(id);return;}"
+      + "var part=blob.slice(pos,Math.min(pos+step,blob.size)),r=new FileReader();r.onload=function(){try{var s=String(r.result||''),i=s.indexOf(',');"
+      + "if(i<0)throw Error('encoding');AndroidSaver.appendChunk(id,s.substring(i+1));pos+=step;setTimeout(next,0);}catch(e){fail(id);}};"
+      + "r.onerror=function(){fail(id);};r.readAsDataURL(part);}next();}catch(e){fail(id);}}"
+      + "document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[download],a[href^=\\\"blob:\\\"],a[href^=\\\"data:\\\"]'):null;"
+      + "if(!a)return;var href=a.href||'';if(href.indexOf('blob:')===0||href.indexOf('data:')===0){e.preventDefault();e.stopImmediatePropagation();"
+      + "var name=a.getAttribute('download')||'chatgpt-file';fetch(href,{credentials:'include'}).then(function(res){if(!res.ok)throw Error('HTTP '+res.status);return res.blob();})"
+      + ".then(function(blob){streamBlob(blob,name);}).catch(function(){fail('');});}},true);})();";
 
     private final Runnable injector = new Runnable() {
         @Override public void run() {
@@ -85,7 +81,7 @@ public class MainActivity extends BridgeActivity {
                 String meta = url.substring(0, comma);
                 String body = url.substring(comma + 1);
                 byte[] bytes = meta.contains(";base64")
-                    ? Base64.decode(body, Base64.DEFAULT)
+                    ? android.util.Base64.decode(body, android.util.Base64.DEFAULT)
                     : Uri.decode(body).getBytes("UTF-8");
                 saver.saveBytes(bytes, name, mimeType);
                 return;
@@ -99,16 +95,20 @@ public class MainActivity extends BridgeActivity {
             String cookie = CookieManager.getInstance().getCookie(url);
             if (cookie != null && !cookie.isEmpty()) request.addRequestHeader("Cookie", cookie);
             if (userAgent != null && !userAgent.isEmpty()) request.addRequestHeader("User-Agent", userAgent);
+            request.addRequestHeader("Referer", "https://chatgpt.com/");
+            request.addRequestHeader("Accept", "*/*");
             request.setTitle(name);
             request.setDescription("Mengunduh dari ChatGPT Brown");
             request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            request.setAllowedOverMetered(true);
+            request.setAllowedOverRoaming(false);
             request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
             DownloadManager manager = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
             if (manager == null) throw new IllegalStateException("Download Manager tidak tersedia");
             manager.enqueue(request);
-            saver.toast("Unduhan dimulai: " + name + " — periksa folder Download");
+            saver.toast("Unduhan dimulai: " + name + ". Periksa notifikasi dan folder Download.");
         } catch (Exception e) {
-            if (saver != null) saver.toast("Gagal memulai unduhan. Coba lagi saat internet stabil.");
+            if (saver != null) saver.toast("Gagal memulai unduhan. Tautan mungkin kedaluwarsa atau koneksi terputus.");
         }
     }
 
@@ -151,7 +151,7 @@ public class MainActivity extends BridgeActivity {
           + "font:16px system-ui;min-height:100vh;display:grid;place-items:center;text-align:center}main{padding:28px}"
           + "button{border:0;border-radius:24px;padding:13px 24px;background:#fff;color:#8b4513;font-weight:700;font-size:16px}"
           + "p{opacity:.85;line-height:1.5}</style><main><h2>ChatGPT Brown</h2><h3>Koneksi internet terputus</h3>"
-          + "<p>Periksa koneksi Wi-Fi atau data seluler Anda.<br>ChatGPT akan dibuka kembali setelah internet tersedia.</p>"
+          + "<p>Periksa koneksi Wi-Fi atau data seluler Anda.<br>ChatGPT Brown akan dibuka kembali setelah internet tersedia.</p>"
           + "<button onclick='AndroidRetry.reload()'>Coba lagi</button></main></html>";
         wv.loadDataWithBaseURL("https://chatgpt.com/", html, "text/html", "UTF-8", null);
     }
@@ -166,9 +166,8 @@ public class MainActivity extends BridgeActivity {
             @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) { checkNetworkState(); }
         };
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                connectivity.registerDefaultNetworkCallback(networkCallback);
-            } else {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) connectivity.registerDefaultNetworkCallback(networkCallback);
+            else {
                 NetworkRequest request = new NetworkRequest.Builder()
                     .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build();
                 connectivity.registerNetworkCallback(request, networkCallback);
@@ -187,9 +186,7 @@ public class MainActivity extends BridgeActivity {
                         WebView wv = getWebViewSafe();
                         if (wv != null) wv.loadUrl("https://chatgpt.com");
                     }
-                } else {
-                    showOfflinePage();
-                }
+                } else showOfflinePage();
             }
         });
     }

@@ -118,21 +118,23 @@ jobs:
           <paths xmlns:android="http://schemas.android.com/apk/res/android">
               <files-path name="chatgpt_library" path="ChatGPTLibrary/" />
           </paths>
-          EOF_PATHS
+                    EOF_PATHS
           python3 - <<'PYPROVIDER'
           import xml.etree.ElementTree as ET
+          import os
           path = "android/app/src/main/AndroidManifest.xml"
           tree = ET.parse(path); root = tree.getroot()
           ns = "http://schemas.android.com/apk/res/android"
           ET.register_namespace("android", ns)
+          app_id = os.environ["APP_ID"]
           app = root.find("application")
           if app is None: raise SystemExit("application element missing")
           for old in list(app.findall("provider")):
-              if old.attrib.get("{"+ns+"}authorities", "").endswith(".fileprovider"):
                   app.remove(old)
           p = ET.SubElement(app, "provider")
           p.set("{"+ns+"}name", "androidx.core.content.FileProvider")
           p.set("{"+ns+"}authorities", "${APP_ID}.fileprovider")
+          p.set("{"+ns+"}authorities", app_id + ".fileprovider")
           p.set("{"+ns+"}exported", "false")
           p.set("{"+ns+"}grantUriPermissions", "true")
           m = ET.SubElement(p, "meta-data")

@@ -1,32 +1,28 @@
-# ChatGPT Brown — perbaikan unduhan (v3)
+# ChatGPT Brown v4 — Auto Download + Local File Library
 
-Paket source Android berbasis Capacitor untuk membuka situs resmi ChatGPT. Ini adalah wrapper tidak resmi, bukan aplikasi yang dikembangkan atau didukung OpenAI.
+A personal Android WebView wrapper for https://chatgpt.com. Unofficial; not developed or endorsed by OpenAI.
 
-## Identitas aplikasi
-- Nama: ChatGPT Brown
+## App identity
+- App name: ChatGPT Brown
 - Android application ID: `com.yusuf.chatgptbrown`
-- Situs: `https://chatgpt.com`
+- The identity is preserved from the prior Brown project. Brown and Red remain separate apps.
 
-## Perbaikan utama v3
-- Blob dan Data URL tidak lagi dikirim sebagai satu string Base64 besar. File diproses dalam potongan 48 KiB dan ditulis bertahap ke file sementara, lalu dipublikasikan ke folder Download melalui MediaStore.
-- Penyimpanan memakai status pending sampai penulisan selesai sehingga file parsial tidak langsung terlihat sebagai file jadi.
-- Unduhan HTTP/HTTPS memakai Android Download Manager, meneruskan cookie WebView, User-Agent, dan Referer ChatGPT, serta menampilkan notifikasi unduhan.
-- Kegagalan karena tautan sementara kedaluwarsa diberi pesan yang lebih jelas. Jika tautan dari server memang sudah kedaluwarsa sebelum tombol ditekan, file harus dibuat ulang dari ChatGPT; aplikasi tidak dapat menghidupkan kembali URL yang sudah tidak berlaku.
+## v4 features
+- Existing ChatGPT WebView, upload chooser, offline detection/retry, and chunked Blob/Data URL handling are retained.
+- Downloads are saved to Android `Download/ChatGPT Brown` where supported.
+- A private persistent copy is stored in the app's internal `ChatGPTLibrary` folder. It remains until the user deletes it or uninstalls the app.
+- A floating **Pustaka File** button opens a local library with file name, size, modified date, Open, and Delete actions.
+- HTTP(S) downloads started by Android DownloadManager are imported into the private library after successful completion.
+- Blob/Data URL downloads are written to the private library and public Downloads folder.
 
-## Deploy ke GitHub
-1. Buat repository baru atau gunakan repository khusus aplikasi ini.
-2. Upload seluruh isi folder ini ke root repository. Sertakan folder tersembunyi `.github/workflows`.
-3. Buka tab **Actions**, aktifkan GitHub Actions jika diminta.
-4. Jalankan workflow **ChatGPT Brown APK** atau push ke branch `main`/`master`.
-5. Download artifact **chatgpt-brown-apk** dari hasil workflow, ekstrak, lalu instal `app-debug.apk`.
+## Build using GitHub Actions
+1. Extract this ZIP.
+2. Upload all contents to the matching existing repository (`chatgpt-brown`), including hidden `.github/workflows`.
+3. Commit/push to `main` or `master`, or manually run **Build ChatGPT Brown APK** in Actions.
+4. Download the `chatgpt-brown-apk` artifact, extract it, and install `app-debug.apk`.
 
-## Catatan instalasi dan signing
-Workflow menghasilkan debug APK. GitHub runner dapat membuat debug signing key baru pada build yang berbeda. Jika Android menolak pembaruan karena tanda tangan berbeda, uninstall versi lama dari aplikasi yang sama lalu instal APK baru. Aplikasi pasangannya tidak perlu dihapus karena application ID-nya berbeda.
-
-## Uji yang perlu dilakukan pada perangkat
-- Unduh file PDF kecil dan dokumen besar (misalnya DOCX/PPTX) yang dibuat ChatGPT.
-- Coba file yang diunduh melalui tautan Blob dan tautan HTTPS.
-- Pastikan notifikasi Download Manager menunjukkan selesai dan file dapat dibuka dari folder Download.
-- Ulangi ketika koneksi seluler/Wi-Fi tidak stabil.
-
-Belum diklaim teruji pada perangkat fisik; lakukan pengujian setelah build GitHub berhasil.
+## Important persistence and signing notes
+- Files in the private library remain until deleted by the user, but uninstalling the app removes its private internal files. Public copies in Android Downloads normally remain.
+- The private library is not synced to another phone and is not a cloud backup.
+- Rebuilding debug APKs on GitHub can change the debug signing key. If Android rejects an update because of signature mismatch, uninstall only this app variant before installing the new APK. The other variant remains installed.
+- Test downloads after building. This source package has not been compiled or device-tested in this environment.

@@ -1,7 +1,8 @@
-package APP_ID_PLACEHOLDER;
+package com.yusuf.chatgptbrown;
 
 import android.app.Activity;
 import android.content.ContentValues;
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -9,166 +10,133 @@ import android.provider.MediaStore;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
-import android.widget.Toast;
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
-import java.io.OutputStream;
-import java.util.Map;
-import java.util.UUID;
+import androidx.core.content.FileProvider;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.*;
+import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Streams large WebView-generated files to disk in small chunks. */
+/** Persistent private library plus a public Downloads copy. */
 public class FileSaver {
     private final Activity act;
     private final Map<String, ChunkSession> sessions = new ConcurrentHashMap<>();
-
+    private final File libraryDir;
     private static class ChunkSession {
-        final File temp;
-        final FileOutputStream out;
-        final String name;
-        final String mime;
-        ChunkSession(File f, FileOutputStream o, String n, String m) {
-            temp = f; out = o; name = n; mime = m;
-        }
+        final File temp; final FileOutputStream out; final String name; final String mime;
+        ChunkSession(File f, FileOutputStream o, String n, String m) { temp=f; out=o; name=n; mime=m; }
     }
-
-    public FileSaver(Activity activity) { act = activity; }
-
-    @JavascriptInterface
-    public void save(String base64, String name, String mime) {
+    public FileSaver(Activity activity) {
+        act=activity; libraryDir=new File(act.getFilesDir(), "ChatGPTLibrary");
+        if (!libraryDir.exists()) libraryDir.mkdirs();
+    }
+    @JavascriptInterface public void save(String base64, String name, String mime) {
+        try { saveBytes(Base64.decode(base64, Base64.DEFAULT), name, mime); }
+        catch(Exception e) { toast("Gagal menyimpan file ke Pustaka File."); }
+    }
+    @JavascriptInterface public synchronized String beginChunked(String rawName, String mime) {
         try {
-            if (name == null || name.trim().isEmpty()) name = "chatgpt-file-" + System.currentTimeMillis();
-            saveBytes(Base64.decode(base64, Base64.DEFAULT), name, mime);
-        } catch (Exception e) { toast("Gagal menyimpan file. Coba unduh kembali."); }
+            String name=NameFix.fixName(rawName,mime);
+            File temp=File.createTempFile("chatgpt-download-", ".part", act.getCacheDir());
+            String id=UUID.randomUUID().toString();
+            sessions.put(id,new ChunkSession(temp,new FileOutputStream(temp),name,mime)); return id;
+        } catch(Exception e) { toast("Tidak dapat menyiapkan penyimpanan file."); return ""; }
     }
-
-    @JavascriptInterface
-    public synchronized String beginChunked(String rawName, String mime) {
-        try {
-            String name = NameFix.fixName(rawName, mime);
-            if (name == null || name.trim().isEmpty()) name = "chatgpt-file-" + System.currentTimeMillis();
-            File temp = File.createTempFile("chatgpt-download-", ".part", act.getCacheDir());
-            String id = UUID.randomUUID().toString();
-            sessions.put(id, new ChunkSession(temp, new FileOutputStream(temp), name, mime));
-            return id;
-        } catch (Exception e) {
-            toast("Tidak dapat menyiapkan penyimpanan file.");
-            return "";
+    @JavascriptInterface public void appendChunk(String id,String base64) {
+        ChunkSession s=sessions.get(id); if(s==null)return;
+        try { byte[] b=Base64.decode(base64,Base64.DEFAULT); synchronized(s){s.out.write(b);} }
+        catch(Exception e){abortChunked(id);toast("Transfer file terputus. Unduh ulang file.");}
+    }
+    @JavascriptInterface public void finishChunked(String id) {
+        ChunkSession s=sessions.remove(id); if(s==null)return;
+        try { synchronized(s){s.out.flush();s.out.close();} saveTempFile(s.temp,s.name,s.mime); }
+        catch(Exception e){try{s.out.close();}catch(Exception ignored){} toast("Gagal menyimpan file. Periksa ruang penyimpanan.");}
+        finally{s.temp.delete();}
+    }
+    @JavascriptInterface public void failChunked(String id) {abortChunked(id);toast("Unduhan gagal. Tautan mungkin kedaluwarsa atau koneksi terputus.");}
+    private void abortChunked(String id) {ChunkSession s=sessions.remove(id);if(s!=null){try{s.out.close();}catch(Exception ignored){}s.temp.delete();}}
+    @JavascriptInterface public void fail() {toast("Gagal mengunduh file. Periksa koneksi lalu coba lagi.");}
+    @JavascriptInterface public String getAccent() { return "#8b4513"; }
+    @JavascriptInterface public String getBrand() { return "ChatGPT Brown"; }
+    @JavascriptInterface public String listFiles() {
+        JSONArray a=new JSONArray(); File[] files=libraryDir.listFiles();
+        if(files==null)return a.toString();
+        Arrays.sort(files,(x,y)->Long.compare(y.lastModified(),x.lastModified()));
+        for(File f:files) if(f.isFile()) try {
+            JSONObject o=new JSONObject();o.put("name",f.getName());o.put("bytes",f.length());o.put("modified",f.lastModified());a.put(o);
+        }catch(Exception ignored){}
+        return a.toString();
+    }
+    private File safeFile(String name) {
+        if(name==null||name.trim().isEmpty())return null;
+        File f=new File(libraryDir,NameFix.clean(name));
+        try { if(!f.getCanonicalPath().startsWith(libraryDir.getCanonicalPath()+File.separator))return null; }
+        catch(Exception e){return null;}
+        return f;
+    }
+    @JavascriptInterface public void openFile(String name) {
+        try { File f=safeFile(name); if(f==null||!f.isFile()){toast("File tidak ditemukan.");return;}
+            Uri u=FileProvider.getUriForFile(act,act.getPackageName()+".fileprovider",f);
+            String mime=MimeTypeMap.getSingleton().getMimeTypeFromExtension(NameFix.extOf(f.getName()));
+            if(mime==null)mime="application/octet-stream";
+            Intent i=new Intent(Intent.ACTION_VIEW);i.setDataAndType(u,mime);i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            act.startActivity(Intent.createChooser(i,"Buka file dengan"));
+        }catch(Exception e){toast("Tidak ada aplikasi yang dapat membuka file ini.");}
+    }
+    @JavascriptInterface public boolean deleteFile(String name) {
+        File f=safeFile(name); boolean ok=f!=null&&f.isFile()&&f.delete();
+        if(ok)toast("File dihapus dari Pustaka File.");else toast("File tidak dapat dihapus."); return ok;
+    }
+    public void toast(final String message) {act.runOnUiThread(()->android.widget.Toast.makeText(act,message,android.widget.Toast.LENGTH_LONG).show());}
+    public boolean importDownloadedUri(Uri uri,String name,String mime) {
+        try(InputStream in=act.getContentResolver().openInputStream(uri)) {
+            if(in==null)throw new IOException("Tidak dapat membaca unduhan");
+            File temp=File.createTempFile("chatgpt-import-", ".part",act.getCacheDir());
+            try(FileOutputStream out=new FileOutputStream(temp)){copy(in,out);}
+            try{saveLibraryOnly(temp,name);}finally{temp.delete();}
+            return true;
+        }catch(Exception e){toast("Unduhan selesai, tetapi gagal dimasukkan ke Pustaka File.");return false;}
+    }
+    public void saveBytes(byte[] data,String name,String mime)throws Exception {
+        File temp=File.createTempFile("chatgpt-download-", ".part",act.getCacheDir());
+        try(FileOutputStream out=new FileOutputStream(temp)){out.write(data);out.flush();}
+        try{saveTempFile(temp,name,mime);}finally{temp.delete();}
+    }
+    private String uniqueName(File dir,String raw) {
+        String clean=NameFix.fixName(raw,null); File f=new File(dir,clean); if(!f.exists())return clean;
+        int dot=clean.lastIndexOf('.');String stem=dot>0?clean.substring(0,dot):clean;String ext=dot>0?clean.substring(dot):"";
+        for(int i=1;i<10000;i++){String n=stem+" ("+i+")"+ext;if(!new File(dir,n).exists())return n;}
+        return UUID.randomUUID()+ext;
+    }
+    private void saveLibraryOnly(File temp,String rawName)throws Exception {
+        if(!libraryDir.exists()&&!libraryDir.mkdirs())throw new IOException("Pustaka File tidak tersedia");
+        String name=uniqueName(libraryDir,rawName);File dest=new File(libraryDir,name);
+        try(FileInputStream in=new FileInputStream(temp);FileOutputStream out=new FileOutputStream(dest)){
+            copy(in,out);out.getFD().sync();
         }
+        toast("Unduhan selesai dan masuk ke Pustaka File.");
     }
-
-    @JavascriptInterface
-    public void appendChunk(String id, String base64) {
-        ChunkSession session = sessions.get(id);
-        if (session == null) return;
+    private void saveTempFile(File temp,String rawName,String rawMime)throws Exception {
+        String name=NameFix.fixName(rawName,rawMime);String ext=NameFix.extOf(name);String mime=rawMime;
+        String guessed=MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+        if((mime==null||mime.isEmpty()||mime.contains("octet-stream"))&&guessed!=null)mime=guessed;
+        if(mime==null||mime.isEmpty())mime="application/octet-stream";
+        if(!libraryDir.exists()&&!libraryDir.mkdirs())throw new IOException("Pustaka File tidak tersedia");
+        String libraryName=uniqueName(libraryDir,name);File dest=new File(libraryDir,libraryName);
+        try(FileInputStream in=new FileInputStream(temp);FileOutputStream out=new FileOutputStream(dest)){copy(in,out);out.getFD().sync();}
+        boolean publicSaved=false;
         try {
-            byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
-            synchronized (session) { session.out.write(bytes); }
-        } catch (Exception e) {
-            abortChunked(id);
-            toast("Transfer file terputus. Silakan unduh ulang.");
-        }
-    }
-
-    @JavascriptInterface
-    public void finishChunked(String id) {
-        ChunkSession session = sessions.remove(id);
-        if (session == null) return;
-        try {
-            synchronized (session) { session.out.flush(); session.out.close(); }
-            saveTempFile(session.temp, session.name, session.mime);
-        } catch (Exception e) {
-            try { session.out.close(); } catch (Exception ignored) { }
-            toast("Gagal menyimpan file. Periksa ruang penyimpanan.");
-        } finally { try { session.temp.delete(); } catch (Exception ignored) { } }
-    }
-
-    @JavascriptInterface
-    public void failChunked(String id) {
-        abortChunked(id);
-        toast("Gagal mengunduh file. Tautan mungkin kedaluwarsa; buat ulang file lalu unduh kembali.");
-    }
-
-    private void abortChunked(String id) {
-        ChunkSession session = sessions.remove(id);
-        if (session != null) {
-            try { session.out.close(); } catch (Exception ignored) { }
-            try { session.temp.delete(); } catch (Exception ignored) { }
-        }
-    }
-
-    @JavascriptInterface public void fail() {
-        toast("Gagal mengunduh file. Periksa koneksi lalu coba lagi.");
-    }
-
-    public void toast(final String message) {
-        act.runOnUiThread(new Runnable() {
-            @Override public void run() {
-                Toast.makeText(act, message, Toast.LENGTH_LONG).show();
+            if(Build.VERSION.SDK_INT>=29) {
+                ContentValues v=new ContentValues();v.put(MediaStore.Downloads.DISPLAY_NAME,name);v.put(MediaStore.Downloads.MIME_TYPE,mime);
+                v.put(MediaStore.Downloads.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/ChatGPT Brown");v.put(MediaStore.Downloads.IS_PENDING,1);
+                Uri uri=act.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,v);
+                if(uri==null)throw new IOException("Tidak dapat membuat file publik");boolean ok=false;
+                try(FileInputStream in=new FileInputStream(temp);OutputStream out=act.getContentResolver().openOutputStream(uri,"w")){if(out==null)throw new IOException("Tidak dapat membuka file");copy(in,out);out.flush();ContentValues done=new ContentValues();done.put(MediaStore.Downloads.IS_PENDING,0);act.getContentResolver().update(uri,done,null,null);ok=true;}
+                finally{if(!ok)act.getContentResolver().delete(uri,null,null);}
+                publicSaved=true;
             }
-        });
+        }catch(Exception ignored){}
+        toast(publicSaved?"File tersimpan di Download/ChatGPT Brown dan Pustaka File.":"File tersimpan di Pustaka File aplikasi.");
     }
-
-    public void saveBytes(byte[] data, String rawName, String mime) throws Exception {
-        String name = NameFix.fixName(rawName, mime);
-        String ext = NameFix.extOf(name);
-        if (ext.length() == 0 || ext.equals("bin")) {
-            String detected = NameFix.sniff(data);
-            if (detected != null) name = NameFix.withExt(name, detected);
-        }
-        File temp = File.createTempFile("chatgpt-download-", ".part", act.getCacheDir());
-        try (FileOutputStream out = new FileOutputStream(temp)) {
-            out.write(data); out.flush();
-        }
-        try { saveTempFile(temp, name, mime); }
-        finally { temp.delete(); }
-    }
-
-    private void saveTempFile(File temp, String rawName, String rawMime) throws Exception {
-        String name = NameFix.fixName(rawName, rawMime);
-        String ext = NameFix.extOf(name);
-        String mime = rawMime;
-        String guessed = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
-        if ((mime == null || mime.isEmpty() || mime.contains("octet-stream")) && guessed != null) mime = guessed;
-        if (mime == null || mime.isEmpty()) mime = "application/octet-stream";
-
-        if (Build.VERSION.SDK_INT >= 29) {
-            ContentValues values = new ContentValues();
-            values.put(MediaStore.Downloads.DISPLAY_NAME, name);
-            values.put(MediaStore.Downloads.MIME_TYPE, mime);
-            values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
-            values.put(MediaStore.Downloads.IS_PENDING, 1);
-            Uri uri = act.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-            if (uri == null) throw new IllegalStateException("Tidak dapat membuat berkas unduhan");
-            boolean success = false;
-            try (FileInputStream in = new FileInputStream(temp);
-                 OutputStream out = act.getContentResolver().openOutputStream(uri, "w")) {
-                if (out == null) throw new IllegalStateException("Tidak dapat membuka berkas unduhan");
-                byte[] buffer = new byte[64 * 1024];
-                int count;
-                while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
-                out.flush();
-                ContentValues done = new ContentValues();
-                done.put(MediaStore.Downloads.IS_PENDING, 0);
-                act.getContentResolver().update(uri, done, null, null);
-                success = true;
-            } finally {
-                if (!success) act.getContentResolver().delete(uri, null, null);
-            }
-            toast("Berhasil disimpan di Download: " + name);
-        } else {
-            File dir = act.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-            if (dir == null) throw new IllegalStateException("Folder penyimpanan tidak tersedia");
-            if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("Tidak dapat membuat folder");
-            File dest = new File(dir, name);
-            try (FileInputStream in = new FileInputStream(temp); FileOutputStream out = new FileOutputStream(dest)) {
-                byte[] buffer = new byte[64 * 1024];
-                int count;
-                while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
-                out.flush();
-            }
-            toast("Berhasil disimpan: " + name);
-        }
-    }
+    private static void copy(InputStream in,OutputStream out)throws IOException{byte[] b=new byte[64*1024];int n;while((n=in.read(b))!=-1)out.write(b,0,n);}
 }

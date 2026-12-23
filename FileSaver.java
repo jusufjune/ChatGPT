@@ -60,6 +60,11 @@ public class FileSaver {
     @JavascriptInterface public String getBrand() { return "ChatGPT Brown"; }
     @JavascriptInterface public String listFiles() {
         JSONArray a=new JSONArray(); File[] files=libraryDir.listFiles();
+        if(files!=null)for(File f:files) if(f.isFile()&&NameFix.extOf(f.getName()).equals("bin")){
+            String fixed=realName(f,f.getName());
+            if(!fixed.equals(f.getName()))f.renameTo(new File(libraryDir,uniqueName(libraryDir,fixed)));
+        }
+        files=libraryDir.listFiles();
         if(files==null)return a.toString();
         Arrays.sort(files,(x,y)->Long.compare(y.lastModified(),x.lastModified()));
         for(File f:files) if(f.isFile()) try {
@@ -108,16 +113,39 @@ public class FileSaver {
         for(int i=1;i<10000;i++){String n=stem+" ("+i+")"+ext;if(!new File(dir,n).exists())return n;}
         return UUID.randomUUID()+ext;
     }
+    /** Nama dengan ekstensi .bin atau tanpa ekstensi diperbaiki dari isi file. */
+    private static String realName(File f,String name){
+        String ext=NameFix.extOf(name);
+        if(!ext.isEmpty()&&!ext.equals("bin"))return name;
+        String found=null;
+        try(FileInputStream in=new FileInputStream(f)){
+            byte[] h=new byte[8];int n=in.read(h);
+            if(n>=4){
+                if(h[0]=='%'&&h[1]=='P'&&h[2]=='D'&&h[3]=='F')found="pdf";
+                else if((h[0]&0xFF)==0x89&&h[1]=='P'&&h[2]=='N'&&h[3]=='G')found="png";
+                else if((h[0]&0xFF)==0xFF&&(h[1]&0xFF)==0xD8)found="jpg";
+                else if(h[0]=='P'&&h[1]=='K'){
+                    found="zip";
+                    try(java.util.zip.ZipFile z=new java.util.zip.ZipFile(f)){
+                        if(z.getEntry("ppt/presentation.xml")!=null)found="pptx";
+                        else if(z.getEntry("word/document.xml")!=null)found="docx";
+                        else if(z.getEntry("xl/workbook.xml")!=null)found="xlsx";
+                    }
+                }
+            }
+        }catch(Exception ignored){}
+        return found==null?name:NameFix.withExt(name,found);
+    }
     private void saveLibraryOnly(File temp,String rawName)throws Exception {
         if(!libraryDir.exists()&&!libraryDir.mkdirs())throw new IOException("Pustaka File tidak tersedia");
-        String name=uniqueName(libraryDir,rawName);File dest=new File(libraryDir,name);
+        String name=uniqueName(libraryDir,realName(temp,NameFix.clean(rawName)));File dest=new File(libraryDir,name);
         try(FileInputStream in=new FileInputStream(temp);FileOutputStream out=new FileOutputStream(dest)){
             copy(in,out);out.getFD().sync();
         }
         toast("Unduhan selesai dan masuk ke Pustaka File.");
     }
     private void saveTempFile(File temp,String rawName,String rawMime)throws Exception {
-        String name=NameFix.fixName(rawName,rawMime);String ext=NameFix.extOf(name);String mime=rawMime;
+        String name=realName(temp,NameFix.fixName(rawName,rawMime));String ext=NameFix.extOf(name);String mime=rawMime;
         String guessed=MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
         if((mime==null||mime.isEmpty()||mime.contains("octet-stream"))&&guessed!=null)mime=guessed;
         if(mime==null||mime.isEmpty())mime="application/octet-stream";

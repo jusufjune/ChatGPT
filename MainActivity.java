@@ -57,7 +57,14 @@ public class MainActivity extends BridgeActivity {
       +"panel.innerHTML='<div style=\"display:flex;align-items:center;justify-content:space-between;gap:10px\"><b style=\"font-size:18px\">'+esc(brand)+'</b><button id=\"__cfl_close\">Tutup</button></div><p style=\"opacity:.7;margin:5px 0 12px\">File disimpan di perangkat sampai Anda menghapusnya.</p><div id=\"__cfl_list\"></div>';"
       +"var cl=document.createElement('button');cl.textContent='Buka Library ChatGPT';cl.style.cssText='width:100%;border:0;border-radius:10px;padding:11px;margin-bottom:8px;background:'+color+';color:#fff;font-weight:600';cl.onclick=function(){location.href='https://chatgpt.com/library';};panel.insertBefore(cl,panel.querySelector('#__cfl_list'));"
       +"shade.appendChild(panel);shade.addEventListener('click',function(e){if(e.target===shade){shade.remove();shade=null;}});document.body.appendChild(shade);panel.querySelector('#__cfl_close').onclick=function(){shade.remove();shade=null;};render();}"
-      +"btn.onclick=show;})();";
+      +"btn.style.touchAction='none';btn.style.userSelect='none';btn.style.bottom='150px';var pos=null,start=null,moved=false;try{pos=JSON.parse(localStorage.getItem('__cfl_pos'));}catch(e){}"
+      +"function place(x,y){var w=btn.offsetWidth,h=btn.offsetHeight;btn.style.left=Math.max(4,Math.min(x,window.innerWidth-w-4))+'px';btn.style.top=Math.max(4,Math.min(y,window.innerHeight-h-4))+'px';btn.style.right='auto';btn.style.bottom='auto';}"
+      +"if(pos)place(pos.x,pos.y);window.addEventListener('resize',function(){if(pos)place(pos.x,pos.y);});"
+      +"btn.addEventListener('pointerdown',function(e){var r=btn.getBoundingClientRect();start={x:e.clientX,y:e.clientY,l:r.left,t:r.top};moved=false;btn.setPointerCapture(e.pointerId);});"
+      +"btn.addEventListener('pointermove',function(e){if(!start)return;var dx=e.clientX-start.x,dy=e.clientY-start.y;if(!moved&&Math.abs(dx)+Math.abs(dy)<8)return;moved=true;place(start.l+dx,start.t+dy);});"
+      +"function drop(){if(start&&moved){var r=btn.getBoundingClientRect();pos={x:r.left,y:r.top};try{localStorage.setItem('__cfl_pos',JSON.stringify(pos));}catch(e){}}start=null;}"
+      +"btn.addEventListener('pointerup',drop);btn.addEventListener('pointercancel',drop);"
+      +"btn.onclick=function(){if(moved){moved=false;return;}show();};})();";
     private final Runnable injector=new Runnable(){public void run(){WebView w=getWebViewSafe();if(w!=null&&!offlinePageShown){w.evaluateJavascript(DOWNLOAD_HOOK,null);w.evaluateJavascript(LIBRARY_HOOK,null);}handler.postDelayed(this,2000);}};
     private WebView getWebViewSafe(){return getBridge()==null?null:getBridge().getWebView();}
     private void setupDownloads(){WebView w=getWebViewSafe();if(w==null)return;if(saver==null){saver=new FileSaver(this);w.addJavascriptInterface(saver,"AndroidSaver");w.addJavascriptInterface(new RetryBridge(),"AndroidRetry");
@@ -71,13 +78,20 @@ public class MainActivity extends BridgeActivity {
         String cookie=CookieManager.getInstance().getCookie(url);if(cookie!=null&&!cookie.isEmpty())r.addRequestHeader("Cookie",cookie);
         if(ua!=null&&!ua.isEmpty())r.addRequestHeader("User-Agent",ua);r.addRequestHeader("Referer","https://chatgpt.com/");r.addRequestHeader("Accept","*/*");
         r.setTitle(name);r.setDescription("Mengunduh dari ChatGPT Brown");r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);r.setAllowedOverMetered(true);r.setAllowedOverRoaming(false);
-        r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS+"/ChatGPT Brown",name);
+        r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,"ChatGPT Brown/"+name);
         DownloadManager dm=(DownloadManager)getSystemService(Context.DOWNLOAD_SERVICE);if(dm==null)throw new IllegalStateException();dm.enqueue(r);saver.toast("Unduhan dimulai. File akan masuk ke Pustaka File setelah selesai.");
-      }catch(Exception e){if(saver!=null)saver.toast("Gagal memulai unduhan. Tautan mungkin kedaluwarsa atau koneksi terputus.");}
+      }catch(Exception e){if(saver!=null)saver.toast("Gagal memulai unduhan: "+e.getClass().getSimpleName()+" "+e.getMessage());}
     }
     private final BroadcastReceiver downloadReceiver=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){
-      long id=i.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID,-1);if(id>=0)fileExecutor.execute(()->importCompletedDownload(id));
+      long id=i.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID,-1);if(id>=0){fileExecutor.execute(()->importCompletedDownload(id));reportFailedDownload(id);}
     }};
+    private void reportFailedDownload(long id){
+      DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
+      try(Cursor cur=dm.query(new DownloadManager.Query().setFilterById(id))){
+        if(cur!=null&&cur.moveToFirst()&&cur.getInt(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))==DownloadManager.STATUS_FAILED&&saver!=null)
+          saver.toast("Unduhan gagal, kode "+cur.getInt(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)));
+      }catch(Exception ignored){}
+    }
     private void importCompletedDownload(long id){
       if(saver==null)return;String key="library_imported_"+id;
       if(getPreferences(MODE_PRIVATE).getBoolean(key,false))return;
@@ -86,10 +100,10 @@ public class MainActivity extends BridgeActivity {
         if(cur!=null&&cur.moveToFirst()&&cur.getInt(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))==DownloadManager.STATUS_SUCCESSFUL){
           String desc=cur.getString(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_DESCRIPTION));
           if(desc==null||!desc.equals("Mengunduh dari ChatGPT Brown"))return;
-          String local=cur.getString(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI));
           String title=cur.getString(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE));
           String mt=cur.getString(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE));
-          if(local!=null&&saver.importDownloadedUri(Uri.parse(local),title,mt))getPreferences(MODE_PRIVATE).edit().putBoolean(key,true).apply();
+          Uri done=dm.getUriForDownloadedFile(id);
+          if(done!=null&&saver.importDownloadedUri(done,title,mt))getPreferences(MODE_PRIVATE).edit().putBoolean(key,true).apply();
         }
       }catch(Exception e){saver.toast("Gagal menyalin unduhan ke Pustaka File.");}
     }
@@ -102,7 +116,7 @@ public class MainActivity extends BridgeActivity {
         }
       }catch(Exception ignored){}
     }
-    private void registerDownloadReceiver(){if(downloadReceiverRegistered)return;IntentFilter f=new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);if(Build.VERSION.SDK_INT>=33)registerReceiver(downloadReceiver,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(downloadReceiver,f);downloadReceiverRegistered=true;}
+    private void registerDownloadReceiver(){if(downloadReceiverRegistered)return;IntentFilter f=new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);if(Build.VERSION.SDK_INT>=33)registerReceiver(downloadReceiver,f,Context.RECEIVER_EXPORTED);else registerReceiver(downloadReceiver,f);downloadReceiverRegistered=true;}
     private void unregisterDownloadReceiver(){if(downloadReceiverRegistered){try{unregisterReceiver(downloadReceiver);}catch(Exception ignored){}downloadReceiverRegistered=false;}}
     private class RetryBridge{@JavascriptInterface public void reload(){runOnUiThread(()->{if(hasValidatedInternet()){offlinePageShown=false;WebView w=getWebViewSafe();if(w!=null)w.loadUrl("https://chatgpt.com");}else if(saver!=null)saver.toast("Internet belum tersedia.");});}}
     private boolean hasValidatedInternet(){try{if(connectivity==null)connectivity=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);if(Build.VERSION.SDK_INT<23){android.net.NetworkInfo n=connectivity==null?null:connectivity.getActiveNetworkInfo();return n!=null&&n.isConnected();}Network n=connectivity==null?null:connectivity.getActiveNetwork();NetworkCapabilities c=n==null?null:connectivity.getNetworkCapabilities(n);return c!=null&&c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)&&c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);}catch(Exception e){return false;}}

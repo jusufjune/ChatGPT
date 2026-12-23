@@ -163,6 +163,15 @@ jobs:
           python3 -m pip install --quiet pillow
           python3 ../pasang_ikon.py
 
+      - name: Pasang kunci tanda tangan tetap
+        env:
+          KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          test -n "$KEYSTORE_B64" || { echo "::error::Secret DEBUG_KEYSTORE_B64 belum diisi"; exit 1; }
+          mkdir -p "$HOME/.android"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey
+
       - name: Build debug APK
         working-directory: app/android
         run: ./gradlew assembleDebug
